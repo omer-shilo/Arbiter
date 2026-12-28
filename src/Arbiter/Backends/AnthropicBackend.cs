@@ -278,7 +278,7 @@ public sealed partial class AnthropicBackend : IChatBackend
         ["properties"] = new JsonObject()
     };
 
-    private static JsonNode? TranslateToolChoice(object? toolChoice)
+    private static JsonObject? TranslateToolChoice(object? toolChoice)
     {
         if (toolChoice is JsonElement element)
         {
@@ -363,7 +363,7 @@ public sealed partial class AnthropicBackend : IChatBackend
         return blocks;
     }
 
-    private static JsonNode? TranslateImagePart(JsonElement part)
+    private static JsonObject? TranslateImagePart(JsonElement part)
     {
         if (!part.TryGetProperty("image_url", out var imageUrl))
         {

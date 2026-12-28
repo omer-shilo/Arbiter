@@ -2,11 +2,19 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Arbiter.Api;
+using Arbiter.Backends;
+using Arbiter.FinOps;
+using Arbiter.Routing;
+using Arbiter.State;
+using Arbiter.Storage;
+using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Arbiter.Tests.Api;
 
@@ -31,6 +39,11 @@ public class SseStreamingTests : IDisposable
                     ["gateway:database:path"] = dbPath
                 });
             });
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<BackendRegistry>();
+                services.AddSingleton(new BackendRegistry(new IChatBackend[] { new FakeChatBackend("ollama") }));
+            });
         });
 
         _client = _factory.CreateClient();
@@ -41,9 +54,17 @@ public class SseStreamingTests : IDisposable
         _client.Dispose();
         _factory.Dispose();
         SqliteConnection.ClearAllPools();
-        if (Directory.Exists(_tempDir))
+        for (var attempt = 0; attempt < 20 && Directory.Exists(_tempDir); attempt++)
         {
-            Directory.Delete(_tempDir, recursive: true);
+            try
+            {
+                Directory.Delete(_tempDir, recursive: true);
+            }
+            catch (IOException)
+            {
+                // An aborted request may still be finishing its turn write; retry briefly.
+                Thread.Sleep(25);
+            }
         }
     }
 
@@ -209,7 +230,16 @@ public class SseStreamingTests : IDisposable
         context.RequestAborted = cts.Token;
 
         // Must not throw OperationCanceledException out to Kestrel/host.
-        var result = await OpenAiEndpoints.ChatCompletions(context, cts.Token);
+        var services = _factory.Services;
+        var result = await OpenAiEndpoints.ChatCompletions(
+            context,
+            services.GetRequiredService<BackendResolver>(),
+            services.GetRequiredService<BackendRegistry>(),
+            services.GetRequiredService<SessionStateRepository>(),
+            services.GetRequiredService<TurnRecorder>(),
+            services.GetRequiredService<ModelPricing>(),
+            services.GetRequiredService<ILoggerFactory>(),
+            cts.Token);
 
         Assert.NotNull(result);
         Assert.Equal(StatusCodes.Status200OK, context.Response.StatusCode);

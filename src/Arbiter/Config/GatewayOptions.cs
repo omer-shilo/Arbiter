@@ -11,6 +11,21 @@ public class GatewayOptions
     public GatewayPrivacyOptions Privacy { get; set; } = new();
     public GatewayStage2Options Stage2 { get; set; } = new();
     public GatewayToolsOptions Tools { get; set; } = new();
+    public GatewayFinOpsOptions FinOps { get; set; } = new();
+}
+
+public class GatewayFinOpsOptions
+{
+    // Keyed by model id (e.g. "gpt-4o"), or "backend/model" for provider-specific overrides.
+    // The reserved key "frontier" overrides the counterfactual reference pricing.
+    public Dictionary<string, GatewayFinOpsPricingOptions> Pricing { get; set; } = new();
+}
+
+public class GatewayFinOpsPricingOptions
+{
+    public decimal InputUsd { get; set; }
+    public decimal CachedInputUsd { get; set; }
+    public decimal OutputUsd { get; set; }
 }
 
 public class GatewayServerOptions

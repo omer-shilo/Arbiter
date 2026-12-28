@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 
 namespace Arbiter.Storage;
@@ -135,7 +136,45 @@ public class SessionStore
     public async Task AppendTurnAsync(TurnRecord turn, CancellationToken ct = default)
     {
         await using var connection = await OpenConnectionAsync(ct);
-        await using var command = new SqliteCommand(InsertTurnSql, connection);
+        await using var command = CreateInsertTurnCommand(connection, transaction: null, turn);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// Atomically assigns the next per-session <c>turn_index</c> and inserts the turn. The
+    /// immediate transaction prevents concurrent requests from reading the same index.
+    /// </summary>
+    public async Task<TurnRecord> AppendTurnWithNextIndexAsync(
+        TurnRecord turn, CancellationToken ct = default)
+    {
+        await using var connection = await OpenConnectionAsync(ct);
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        int nextIndex;
+        await using (var select = new SqliteCommand(
+            "SELECT COALESCE(MAX(turn_index), 0) + 1 FROM turns WHERE session_id = @sessionId",
+            connection,
+            transaction))
+        {
+            select.Parameters.AddWithValue("@sessionId", turn.SessionId);
+            nextIndex = Convert.ToInt32(
+                await select.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
+        }
+
+        var persisted = turn with { TurnIndex = nextIndex };
+        await using (var insert = CreateInsertTurnCommand(connection, transaction, persisted))
+        {
+            await insert.ExecuteNonQueryAsync(ct);
+        }
+
+        await transaction.CommitAsync(ct);
+        return persisted;
+    }
+
+    private static SqliteCommand CreateInsertTurnCommand(
+        SqliteConnection connection, SqliteTransaction? transaction, TurnRecord turn)
+    {
+        var command = new SqliteCommand(InsertTurnSql, connection, transaction);
         command.Parameters.AddWithValue("@sessionId", turn.SessionId);
         command.Parameters.AddWithValue("@turnIndex", turn.TurnIndex);
         command.Parameters.AddWithValue("@mode", (object?)turn.Mode ?? DBNull.Value);
@@ -154,8 +193,7 @@ public class SessionStore
         command.Parameters.AddWithValue("@toolCount", turn.ToolCount);
         command.Parameters.AddWithValue("@routingFeaturesJson", (object?)turn.RoutingFeaturesJson ?? DBNull.Value);
         command.Parameters.AddWithValue("@createdUtc", turn.CreatedUtc);
-
-        await command.ExecuteNonQueryAsync(ct);
+        return command;
     }
 
     public async Task<IReadOnlyList<TurnRecord>> GetSessionTurnsAsync(string id, CancellationToken ct = default)
@@ -203,7 +241,25 @@ public class SessionStore
         command.Parameters.AddWithValue("@sessionId", id);
 
         var result = await command.ExecuteScalarAsync(ct);
-        return Convert.ToDouble(result);
+        return Convert.ToDouble(result, CultureInfo.InvariantCulture);
+    }
+
+    public async Task<IReadOnlyDictionary<string, double>> GetSessionSpendsUsdAsync(
+        CancellationToken ct = default)
+    {
+        await using var connection = await OpenConnectionAsync(ct);
+        await using var command = new SqliteCommand(
+            "SELECT session_id, COALESCE(SUM(actual_usd), 0) FROM turns GROUP BY session_id",
+            connection);
+
+        var spends = new Dictionary<string, double>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            spends[reader.GetString(0)] = reader.GetDouble(1);
+        }
+
+        return spends;
     }
 
     public async Task<double> GetDailySpendUsdAsync(DateTime utcDate, CancellationToken ct = default)
@@ -224,7 +280,7 @@ public class SessionStore
         command.Parameters.AddWithValue("@end", endUtc);
 
         var result = await command.ExecuteScalarAsync(ct);
-        return Convert.ToDouble(result);
+        return Convert.ToDouble(result, CultureInfo.InvariantCulture);
     }
 
     private async Task<SqliteConnection> OpenConnectionAsync(CancellationToken ct = default)

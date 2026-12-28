@@ -2,10 +2,13 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Arbiter.Backends;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Arbiter.Tests.Api;
 
@@ -41,6 +44,11 @@ public class ApiSurfaceTests : IDisposable
                 {
                     ["gateway:database:path"] = dbPath
                 });
+            });
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<BackendRegistry>();
+                services.AddSingleton(new BackendRegistry(new IChatBackend[] { new FakeChatBackend("ollama") }));
             });
         });
 

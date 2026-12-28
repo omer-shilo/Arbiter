@@ -1,0 +1,34 @@
+services:
+  arbiter:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: arbiter:local
+    container_name: arbiter
+    ports:
+      - "127.0.0.1:${ARBITER_PORT:-5050}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      gateway__database__path: /data/arbiter.db
+      gateway__ollama__BaseUrl: ${GATEWAY_OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      gateway__cloud__defaultProvider: ${GATEWAY_CLOUD_PROVIDER:-openai}
+      gateway__cloud__openai__BaseUrl: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      gateway__cloud__openai__ApiKey: ${OPENAI_API_KEY:-}
+      gateway__cloud__openai__Model: ${OPENAI_MODEL:-gpt-4.1-mini}
+      gateway__cloud__anthropic__BaseUrl: ${ANTHROPIC_BASE_URL:-https://api.anthropic.com/v1}
+      gateway__cloud__anthropic__ApiKey: ${ANTHROPIC_API_KEY:-}
+      gateway__cloud__anthropic__Model: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
+    volumes:
+      - arbiter-data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  arbiter-data:

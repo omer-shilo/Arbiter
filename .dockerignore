@@ -1,0 +1,13 @@
+.git
+.gitignore
+.idea
+.opencode
+.DS_Store
+**/.DS_Store
+**/bin/
+**/obj/
+data/
+docs/
+tests/
+opencode.json
+*.binlog
