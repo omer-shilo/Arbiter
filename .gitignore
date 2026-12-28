@@ -55,3 +55,17 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# Local additions (Rider / macOS / project data)
+.idea/
+/packages/
+riderModule.iml
+/_ReSharper.Caches/
+data/
+*.user
+/.DS_Store
+/src/.DS_Store
+/src/Arbiter/.DS_Store
+/tests/.DS_Store
+/tests/Arbiter.Tests/.DS_Store
+/docs/.DS_Store
