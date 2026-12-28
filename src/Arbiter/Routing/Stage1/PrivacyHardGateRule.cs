@@ -11,7 +11,7 @@ namespace Arbiter.Routing.Stage1;
 /// </summary>
 public sealed class PrivacyHardGateRule : IEligibilityRule
 {
-    private readonly IReadOnlyList<Regex> _globPatterns;
+    private readonly Regex[] _globPatterns;
     private readonly bool _strictLocalOnly;
 
     public PrivacyHardGateRule(GatewayOptions options)
@@ -20,15 +20,12 @@ public sealed class PrivacyHardGateRule : IEligibilityRule
         _globPatterns = (options.Privacy.ProtectedGlobs ?? [])
             .Where(glob => !string.IsNullOrWhiteSpace(glob))
             .Select(BuildGlobRegex)
-            .ToList();
+            .ToArray();
     }
 
     public RoutingDecision? Evaluate(RoutingContext ctx)
     {
-        var pinned = _strictLocalOnly || ctx.SessionState.LocalPinned;
-        var matched = ctx.SessionState.LocalPinned || ContainsProtectedPath(ctx);
-
-        if (!pinned && !matched)
+        if (!_strictLocalOnly && !ctx.SessionState.LocalPinned && !ContainsProtectedPath(ctx))
         {
             return null;
         }
@@ -43,7 +40,7 @@ public sealed class PrivacyHardGateRule : IEligibilityRule
 
     private bool ContainsProtectedPath(RoutingContext ctx)
     {
-        if (_globPatterns.Count == 0 || ctx.Request.Messages is null)
+        if (_globPatterns.Length == 0 || ctx.Request.Messages is null)
         {
             return false;
         }

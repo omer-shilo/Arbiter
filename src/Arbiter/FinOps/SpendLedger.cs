@@ -26,11 +26,21 @@ public class SpendLedger
     public async Task InitializeAsync(CancellationToken ct = default)
     {
         var today = DateTime.UtcNow.Date;
-        var persisted = await _store.GetDailySpendUsdAsync(today, ct);
+        var persistedDaily = await _store.GetDailySpendUsdAsync(today, ct);
+        var persistedSessions = await _store.GetSessionSpendsUsdAsync(ct);
         lock (_gate)
         {
             _utcDate = today;
-            _dailySpend = ToMoney(persisted);
+            _dailySpend = ToMoney(persistedDaily);
+            _sessionSpend.Clear();
+            foreach (var (sessionId, spend) in persistedSessions)
+            {
+                var amount = ToMoney(spend);
+                if (amount != 0m)
+                {
+                    _sessionSpend[sessionId] = amount;
+                }
+            }
         }
     }
 
@@ -122,7 +132,19 @@ public class SpendLedger
 
     // SQLite REAL columns come back as double; normalize to 12 decimal places of USD precision
     // so decimal arithmetic stays clean (e.g. 0.1 double → 0.1m, not its binary expansion).
-    private static decimal ToMoney(double value) => decimal.Round((decimal)value, 12);
+    // Non-finite or out-of-decimal-range values cannot be represented as money and count as zero.
+    private const double MaxMoneyUsd = 7.9e28;
+
+    private static decimal ToMoney(double value)
+    {
+        if (!double.IsFinite(value))
+        {
+            return 0m;
+        }
+
+        var clamped = Math.Clamp(value, -MaxMoneyUsd, MaxMoneyUsd);
+        return decimal.Round((decimal)clamped, 12);
+    }
 
     private decimal GetSessionSpendUsdCore(string sessionId) =>
         _sessionSpend.TryGetValue(sessionId, out var spend) ? spend : 0m;

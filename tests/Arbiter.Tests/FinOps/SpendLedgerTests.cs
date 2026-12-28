@@ -69,13 +69,47 @@ public class SpendLedgerTests : IDisposable
         await _store.AppendTurnAsync(Turn("seeded", 0.40));
         await _store.AppendTurnAsync(Turn("seeded", 0.60));
 
-        var ledger = new SpendLedger(_store, Options());
+        var ledger = new SpendLedger(_store, Options(sessionCap: 100.00, dailyCap: 100.00));
         await ledger.InitializeAsync();
 
         Assert.Equal(1.00m, ledger.DailySpendUsd);
+        Assert.Equal(1.00m, ledger.GetSessionSpendUsd("seeded"));
+        Assert.Equal(1.00m, ledger.SessionSpendUsd["seeded"]);
+        Assert.Equal(0m, ledger.GetSessionSpendUsd("other"));
 
         ledger.RecordTurn(Turn("other", 0.05));
         Assert.Equal(1.05m, ledger.DailySpendUsd);
+    }
+
+    [Fact]
+    public async Task InitializeAsync_RestoresPerSessionSpendForBudgetChecks()
+    {
+        await _store.AppendTurnAsync(Turn("persisted-session", 1.00));
+
+        var ledger = new SpendLedger(_store, Options(sessionCap: 1.00, dailyCap: 100.00));
+        await ledger.InitializeAsync();
+
+        Assert.True(ledger.BudgetExceeded("persisted-session", out var reason));
+        Assert.StartsWith("session", reason, StringComparison.OrdinalIgnoreCase);
+        Assert.False(ledger.BudgetExceeded("new-session", out _));
+    }
+
+    [Fact]
+    public async Task RecordTurn_NonFiniteSpend_IsIgnoredWithoutThrowing()
+    {
+        var ledger = new SpendLedger(_store, Options());
+        await ledger.InitializeAsync();
+
+        ledger.RecordTurn(Turn("s1", double.NaN));
+        ledger.RecordTurn(Turn("s1", double.PositiveInfinity));
+        ledger.RecordTurn(Turn("s1", double.NegativeInfinity));
+
+        Assert.Equal(0m, ledger.DailySpendUsd);
+        Assert.Equal(0m, ledger.GetSessionSpendUsd("s1"));
+
+        ledger.RecordTurn(Turn("s1", 1e300));
+        Assert.True(ledger.DailySpendUsd > 0m);
+        Assert.True(ledger.DailySpendUsd <= 7.9e28m);
     }
 
     [Fact]

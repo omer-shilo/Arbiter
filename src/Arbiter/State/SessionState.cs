@@ -34,8 +34,21 @@ public class SessionState
 
     public static SessionState FromJson(string json)
     {
-        var state = JsonSerializer.Deserialize<SessionState>(json, ProtocolJson.Options)
-            ?? new SessionState();
+        SessionState? state = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                state = JsonSerializer.Deserialize<SessionState>(json, ProtocolJson.Options);
+            }
+        }
+        catch (JsonException)
+        {
+            // Corrupt or legacy state must not break every request for the session.
+            state = null;
+        }
+
+        state ??= new SessionState();
         state.RecentToolHashes ??= new List<string>();
         state.PinnedToolNames ??= new List<string>();
         if (state.RecentToolHashes.Count > RecentToolHashesCapacity)

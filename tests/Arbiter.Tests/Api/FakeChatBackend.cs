@@ -32,6 +32,10 @@ public sealed class FakeChatBackend : IChatBackend
 
     public int CompleteCalls => Volatile.Read(ref _completeCalls);
     public int StreamCalls => Volatile.Read(ref _streamCalls);
+    public Usage? CompleteUsage { get; set; }
+    public Usage? StreamUsage { get; set; }
+    public Func<Exception>? StreamMidFailure { get; init; }
+    public int StreamMidFailureAfterChunks { get; init; } = 1;
     public string? LastModel { get; private set; }
     public ChatCompletionRequest? LastRequest { get; private set; }
 
@@ -66,7 +70,7 @@ public sealed class FakeChatBackend : IChatBackend
                     }
                 }
             ],
-            Usage = new Usage()
+            Usage = CompleteUsage ?? new Usage()
         });
     }
 
@@ -111,6 +115,23 @@ public sealed class FakeChatBackend : IChatBackend
                         FinishReason = i == pieces.Count - 1 ? "stop" : null
                     }
                 ]
+            };
+
+            if (StreamMidFailure is not null && i + 1 >= StreamMidFailureAfterChunks)
+            {
+                throw StreamMidFailure();
+            }
+        }
+
+        if (StreamUsage is not null)
+        {
+            yield return new ChatCompletionChunk
+            {
+                Id = id,
+                Created = created,
+                Model = request.Model,
+                Choices = [],
+                Usage = StreamUsage
             };
         }
     }

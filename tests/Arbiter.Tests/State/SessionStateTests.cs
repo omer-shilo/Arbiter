@@ -74,6 +74,22 @@ public class SessionStateTests
         Assert.False(state.LocalPinned);
     }
 
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("")]
+    [InlineData("[]")]
+    [InlineData("""{"phase":"NotARealPhase"}""")]
+    public void FromJson_CorruptJson_FallsBackToDefaults(string json)
+    {
+        var state = SessionState.FromJson(json);
+
+        Assert.Equal(SessionPhase.Init, state.Phase);
+        Assert.Empty(state.RecentToolHashes);
+        Assert.Empty(state.PinnedToolNames);
+        Assert.Equal(-1, state.CompressedThroughIndex);
+        Assert.False(state.LocalPinned);
+    }
+
     [Fact]
     public void AddToolHash_KeepsOnlyMostRecentFour()
     {

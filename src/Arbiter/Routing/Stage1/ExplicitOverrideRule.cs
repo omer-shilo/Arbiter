@@ -16,12 +16,12 @@ public sealed class ExplicitOverrideRule : IEligibilityRule
     public RoutingDecision? Evaluate(RoutingContext ctx)
     {
         var model = ctx.VirtualModelId;
-        if (string.Equals(model, "gw/plan", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(model, BackendResolver.PlanModel, StringComparison.OrdinalIgnoreCase))
         {
             return Decision(RoutingTarget.CloudPlanning, "explicit_plan");
         }
 
-        if (string.Equals(model, "gw/exec", StringComparison.OrdinalIgnoreCase) &&
+        if (string.Equals(model, BackendResolver.ExecModel, StringComparison.OrdinalIgnoreCase) &&
             ctx.SessionState.Phase == SessionPhase.CloudPlanning)
         {
             return Decision(RoutingTarget.LocalCoder, "explicit_exec");

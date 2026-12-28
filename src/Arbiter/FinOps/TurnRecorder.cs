@@ -1,9 +1,10 @@
 using Arbiter.Storage;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 
 namespace Arbiter.FinOps;
 
-public class TurnRecorder
+public sealed partial class TurnRecorder
 {
     private readonly SessionStore _store;
     private readonly SpendLedger _ledger;
@@ -17,22 +18,29 @@ public class TurnRecorder
     }
 
     /// <summary>
-    /// Assigns <c>turn_index</c> (existing turns + 1), persists the row and forwards it to the
-    /// spend ledger. Failures are logged and swallowed so recording never breaks the response.
+    /// Assigns <c>turn_index</c> (max existing index + 1) and persists the row atomically, then
+    /// forwards it to the spend ledger. Persistence failures are logged and swallowed so
+    /// recording never breaks the response.
     /// </summary>
     public async Task RecordAsync(TurnRecord turn, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(turn);
+
         try
         {
-            var existing = await _store.GetSessionTurnsAsync(turn.SessionId, ct);
-            var persisted = turn with { TurnIndex = existing.Count + 1 };
-            await _store.AppendTurnAsync(persisted, ct);
+            var persisted = await _store.AppendTurnWithNextIndexAsync(turn, ct);
             _ledger.RecordTurn(persisted);
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            _logger.LogError(
-                ex, "Failed to record turn for session {SessionId}.", turn.SessionId);
+            throw;
+        }
+        catch (Exception ex) when (ex is SqliteException or IOException or InvalidOperationException)
+        {
+            LogRecordFailure(ex, turn.SessionId);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Failed to record turn for session {SessionId}.")]
+    private partial void LogRecordFailure(Exception exception, string sessionId);
 }

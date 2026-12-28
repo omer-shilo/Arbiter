@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Arbiter.Config;
 
 namespace Arbiter.FinOps;
@@ -34,7 +35,7 @@ public class ModelPricing
         ["claude-haiku-4-5"] = new(1.00m, 0.10m, 5.00m)
     };
 
-    private readonly IReadOnlyDictionary<string, Pricing> _table;
+    private readonly FrozenDictionary<string, Pricing> _table;
 
     public ModelPricing(GatewayOptions options)
         : this(options.FinOps)
@@ -67,7 +68,7 @@ public class ModelPricing
             }
         }
 
-        _table = table;
+        _table = table.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
         Frontier = frontier;
     }
 

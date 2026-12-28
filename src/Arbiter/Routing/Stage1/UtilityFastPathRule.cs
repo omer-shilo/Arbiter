@@ -5,7 +5,8 @@ public sealed class UtilityFastPathRule : IEligibilityRule
 {
     public RoutingDecision? Evaluate(RoutingContext ctx)
     {
-        if (!string.Equals(ctx.VirtualModelId, "gw/local-fast", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(
+                ctx.VirtualModelId, BackendResolver.OllamaFastModel, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }

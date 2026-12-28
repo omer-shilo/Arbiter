@@ -103,6 +103,23 @@ public class TurnRecorderTests : IDisposable
     }
 
     [Fact]
+    public async Task RecordAsync_ConcurrentCalls_AssignUniqueSequentialTurnIndexes()
+    {
+        var tasks = Enumerable.Range(0, 8)
+            .Select(_ => _recorder.RecordAsync(FullTurn("concurrent-session") with { ActualUsd = 0.01 }))
+            .ToArray();
+
+        await Task.WhenAll(tasks);
+
+        var turns = await _store.GetSessionTurnsAsync("concurrent-session");
+        Assert.Equal(8, turns.Count);
+        Assert.Equal(
+            Enumerable.Range(1, 8).ToArray(),
+            turns.Select(t => t.TurnIndex).OrderBy(i => i).ToArray());
+        Assert.Equal(0.08m, _ledger.GetSessionSpendUsd("concurrent-session"));
+    }
+
+    [Fact]
     public async Task RecordAsync_WhenStoreFails_SwallowsExceptionAndDoesNotUpdateLedger()
     {
         var uninitializedDb = Path.GetTempFileName();

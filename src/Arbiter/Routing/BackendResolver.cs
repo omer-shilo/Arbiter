@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Arbiter.Backends;
 using Arbiter.Config;
 using Microsoft.Extensions.Logging;
@@ -10,7 +11,7 @@ public sealed record BackendTarget(string BackendName, string Model);
 /// Static mapping from virtual gateway model ids to a registered backend name and backend model id.
 /// No routing intelligence lives here; T20 replaces the gw/auto placeholder with the hybrid router.
 /// </summary>
-public sealed class BackendResolver
+public sealed partial class BackendResolver
 {
     public const string OllamaFastModel = "gw/local-fast";
     public const string AutoModel = "gw/auto";
@@ -18,8 +19,7 @@ public sealed class BackendResolver
     public const string ExecModel = "gw/exec";
     public const string CloudModel = "gw/cloud";
 
-    private static int _autoRoutingWarned;
-
+    private readonly ConcurrentDictionary<string, byte> _warnedModels = new(StringComparer.Ordinal);
     private readonly GatewayOptions _options;
     private readonly ILogger<BackendResolver>? _logger;
 
@@ -68,11 +68,14 @@ public sealed class BackendResolver
 
     private void WarnAutoRoutingInactiveOnce(string virtualModelId)
     {
-        if (Interlocked.Exchange(ref _autoRoutingWarned, 1) == 0)
+        if (_logger is not null && _warnedModels.TryAdd(virtualModelId, 0))
         {
-            _logger?.LogWarning(
-                "Model '{Model}' is routed to the local coder placeholder; auto-routing is not active yet.",
-                virtualModelId);
+            LogAutoRoutingInactive(_logger, virtualModelId);
         }
     }
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "Model '{Model}' is routed to the local coder placeholder; auto-routing is not active yet.")]
+    private static partial void LogAutoRoutingInactive(ILogger logger, string model);
 }
