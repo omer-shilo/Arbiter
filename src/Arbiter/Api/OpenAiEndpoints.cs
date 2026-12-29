@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net.ServerSentEvents;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using Arbiter.Backends;
@@ -8,7 +7,7 @@ using Arbiter.FinOps;
 using Arbiter.Protocol;
 using Arbiter.Routing;
 using Arbiter.State;
-using Arbiter.Storage;
+using Arbiter.Streaming;
 using Microsoft.Extensions.Logging;
 
 namespace Arbiter.Api;
@@ -108,9 +107,17 @@ public static partial class OpenAiEndpoints
             var completion = await backend.CompleteAsync(request, target.Model, cancellationToken);
             stopwatch.Stop();
             var responseText = ExtractResponseText(completion);
-            await RecordSuccessfulTurnAsync(
-                turnRecorder, pricing, sessionId, state, target, request,
-                completion.Usage, responseText, stopwatch.ElapsedMilliseconds);
+            var turn = TurnRecordFactory.Success(
+                sessionId,
+                state.Phase.ToString(),
+                target.BackendName,
+                target.Model,
+                request,
+                completion.Usage,
+                responseText,
+                stopwatch.ElapsedMilliseconds,
+                pricing);
+            await turnRecorder.RecordAsync(turn, CancellationToken.None);
             return Results.Json(completion, ProtocolJson.Options);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -179,13 +186,13 @@ public static partial class OpenAiEndpoints
                 return BackendError(ex, logger, sessionId);
             }
 
-            var metrics = new StreamMetrics();
-            StartSse(httpContext.Response);
+            var metrics = new StreamedCompletionCapture();
+            SseChatStream.Start(httpContext.Response);
 
             try
             {
                 await SseFormatter.WriteAsync(
-                    BuildSseEvents(first, stream, metrics, cancellationToken),
+                    SseChatStream.BuildEventsAsync(first, stream, metrics, cancellationToken),
                     httpContext.Response.Body,
                     cancellationToken);
             }
@@ -209,107 +216,23 @@ public static partial class OpenAiEndpoints
                 WarnMissingStreamUsageOnce(logger);
             }
 
-            await RecordSuccessfulTurnAsync(
-                turnRecorder,
-                pricing,
+            var turn = TurnRecordFactory.Success(
                 sessionId,
-                state,
-                target,
+                state.Phase.ToString(),
+                target.BackendName,
+                target.Model,
                 request,
                 metrics.Usage,
                 metrics.Text.ToString(),
-                stopwatch.ElapsedMilliseconds);
+                stopwatch.ElapsedMilliseconds,
+                pricing);
+            await turnRecorder.RecordAsync(turn, CancellationToken.None);
 
             return Results.Empty;
         }
         finally
         {
             await stream.DisposeAsync();
-        }
-    }
-
-    private static void StartSse(HttpResponse response)
-    {
-        response.StatusCode = StatusCodes.Status200OK;
-        response.ContentType = "text/event-stream";
-        response.Headers.CacheControl = "no-cache";
-        response.Headers["X-Accel-Buffering"] = "no";
-    }
-
-    private static async IAsyncEnumerable<SseItem<string>> BuildSseEvents(
-        ChatCompletionChunk? first,
-        IAsyncEnumerator<ChatCompletionChunk> stream,
-        StreamMetrics metrics,
-        [EnumeratorCancellation] CancellationToken cancellationToken = default)
-    {
-        if (first is null)
-        {
-            yield return new SseItem<string>("[DONE]");
-            yield break;
-        }
-
-        CaptureChunk(first, metrics);
-        yield return new SseItem<string>(JsonSerializer.Serialize(first, ProtocolJson.Options));
-
-        while (true)
-        {
-            bool hasNext = false;
-            Exception? streamFailure = null;
-            try
-            {
-                hasNext = await stream.MoveNextAsync();
-            }
-            catch (Exception ex) when (ex is BackendNotConfiguredException or BackendException)
-            {
-                streamFailure = ex;
-            }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
-            {
-                streamFailure = ex;
-            }
-
-            if (streamFailure is not null)
-            {
-                // Headers are already committed; terminate the stream cleanly for the client
-                // and record the failure instead of treating the partial response as success.
-                metrics.Failure = streamFailure;
-                yield return new SseItem<string>("[DONE]");
-                yield break;
-            }
-
-            if (!hasNext)
-            {
-                break;
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            var chunk = stream.Current;
-            CaptureChunk(chunk, metrics);
-            yield return new SseItem<string>(JsonSerializer.Serialize(chunk, ProtocolJson.Options));
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        yield return new SseItem<string>("[DONE]");
-    }
-
-    private static void CaptureChunk(ChatCompletionChunk chunk, StreamMetrics metrics)
-    {
-        if (chunk.Usage is not null && HasUsage(chunk.Usage))
-        {
-            metrics.Usage = chunk.Usage;
-        }
-
-        if (chunk.Choices is null)
-        {
-            return;
-        }
-
-        foreach (var choice in chunk.Choices)
-        {
-            if (choice.Delta.Content is { } content)
-            {
-                metrics.Text.Append(content.ExtractText());
-            }
         }
     }
 
@@ -321,48 +244,6 @@ public static partial class OpenAiEndpoints
         }
     }
 
-    private static async Task RecordSuccessfulTurnAsync(
-        TurnRecorder turnRecorder,
-        ModelPricing pricing,
-        string sessionId,
-        SessionState state,
-        BackendTarget target,
-        ChatCompletionRequest request,
-        Usage? usage,
-        string responseText,
-        long latencyMs)
-    {
-        var (input, cached, output) = ResolveTokenCounts(usage, request, responseText);
-        var cost = TurnCostCalculator.Calculate(
-            input, cached, output,
-            pricing.For(target.BackendName, target.Model),
-            pricing.Frontier);
-
-        var turn = new TurnRecord
-        {
-            SessionId = sessionId,
-            Mode = null,
-            Phase = state.Phase.ToString(),
-            Tier = target.BackendName,
-            Model = target.Model,
-            InputTokens = input,
-            CachedTokens = cached,
-            OutputTokens = output,
-            ActualUsd = (double)cost.ActualUsd,
-            CounterfactualFrontierUsd = (double)cost.CounterfactualFrontierUsd,
-            Escalated = false,
-            EscalationReason = null,
-            LatencyMs = ClampLatency(latencyMs),
-            FileCount = 0,
-            ToolCount = 0,
-            RoutingFeaturesJson = null,
-            CreatedUtc = Timestamps.UtcNow()
-        };
-
-        // Recording must survive client disconnects so spend is not lost.
-        await turnRecorder.RecordAsync(turn, CancellationToken.None);
-    }
-
     private static async Task RecordFailedTurnAsync(
         TurnRecorder turnRecorder,
         string sessionId,
@@ -371,71 +252,14 @@ public static partial class OpenAiEndpoints
         ChatCompletionRequest request,
         long latencyMs)
     {
-        var turn = new TurnRecord
-        {
-            SessionId = sessionId,
-            Mode = null,
-            Phase = state.Phase.ToString(),
-            Tier = target?.BackendName,
-            Model = target?.Model ?? request.Model,
-            InputTokens = EstimateRequestTokens(request),
-            CachedTokens = 0,
-            OutputTokens = 0,
-            ActualUsd = 0,
-            CounterfactualFrontierUsd = 0,
-            Escalated = false,
-            EscalationReason = null,
-            LatencyMs = ClampLatency(latencyMs),
-            FileCount = 0,
-            ToolCount = 0,
-            RoutingFeaturesJson = null,
-            CreatedUtc = Timestamps.UtcNow()
-        };
-
+        var turn = TurnRecordFactory.Failure(
+            sessionId,
+            state.Phase.ToString(),
+            target?.BackendName,
+            target?.Model ?? request.Model,
+            request,
+            latencyMs);
         await turnRecorder.RecordAsync(turn, CancellationToken.None);
-    }
-
-    private static (int Input, int Cached, int Output) ResolveTokenCounts(
-        Usage? usage, ChatCompletionRequest request, string responseText)
-    {
-        if (usage is not null && HasUsage(usage))
-        {
-            var input = Math.Max(0, usage.PromptTokens);
-            var cached = Math.Clamp(usage.PromptTokensDetails?.CachedTokens ?? 0, 0, input);
-            var output = Math.Max(0, usage.CompletionTokens);
-            return (input, cached, output);
-        }
-
-        return (EstimateRequestTokens(request), 0, TokenEstimator.Estimate(responseText));
-    }
-
-    private static bool HasUsage(Usage usage) =>
-        usage.PromptTokens > 0 || usage.CompletionTokens > 0 || usage.TotalTokens > 0;
-
-    private static int EstimateRequestTokens(ChatCompletionRequest request)
-    {
-        var builder = new StringBuilder();
-        if (request.Messages is not null)
-        {
-            foreach (var message in request.Messages)
-            {
-                if (message.Content is { } content)
-                {
-                    builder.Append(content.ExtractText()).Append('\n');
-                }
-
-                if (message.ToolCalls is not null)
-                {
-                    foreach (var call in message.ToolCalls)
-                    {
-                        builder.Append(call.Function.Name).Append('\n')
-                            .Append(call.Function.Arguments).Append('\n');
-                    }
-                }
-            }
-        }
-
-        return TokenEstimator.Estimate(builder.ToString());
     }
 
     private static string ExtractResponseText(ChatCompletion completion)
@@ -456,9 +280,6 @@ public static partial class OpenAiEndpoints
 
         return builder.ToString();
     }
-
-    private static int ClampLatency(long latencyMs) =>
-        (int)Math.Clamp(latencyMs, 0, int.MaxValue);
 
     private static async Task<(ChatCompletionRequest? Request, IResult? Error)> ReadCompletionRequestAsync(
         HttpContext httpContext, CancellationToken cancellationToken)
@@ -526,11 +347,4 @@ public static partial class OpenAiEndpoints
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Backend stream failed mid-stream for session {SessionId}.")]
     private static partial void LogStreamFailure(ILogger logger, Exception exception, string sessionId);
-
-    private sealed class StreamMetrics
-    {
-        public StringBuilder Text { get; } = new();
-        public Usage? Usage { get; set; }
-        public Exception? Failure { get; set; }
-    }
 }

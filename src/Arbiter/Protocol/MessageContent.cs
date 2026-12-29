@@ -47,6 +47,12 @@ public readonly struct MessageContent
         return string.Empty;
     }
 
+    public static MessageContent FromText(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        return FromJson(JsonSerializer.SerializeToElement(text));
+    }
+
     public static MessageContent FromJson(JsonElement element)
     {
         // Clone the JsonElement to ensure it's not tied to a disposed JsonDocument.

@@ -9,8 +9,6 @@ namespace Arbiter.Backends;
 
 public sealed class OpenAiCompatibleBackend(string name, string baseUrl, string? apiKey, HttpClient http) : IChatBackend
 {
-    private const int ErrorBodyLimit = 4096;
-
     private static readonly JsonSerializerOptions RequestJsonOptions = new(ProtocolJson.Options)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -31,60 +29,30 @@ public sealed class OpenAiCompatibleBackend(string name, string baseUrl, string?
     /// Resolves the chat-completions URL for a configured base URL. Base URLs with a trailing
     /// "/v1" get "/chat/completions" appended; root URLs get "/v1/chat/completions".
     /// </summary>
-    public static string ResolveChatCompletionsPath(string baseUrl)
-    {
-        var trimmed = baseUrl.TrimEnd('/');
-        return trimmed.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
-            ? trimmed + "/chat/completions"
-            : trimmed + "/v1/chat/completions";
-    }
+    public static string ResolveChatCompletionsPath(string baseUrl) =>
+        BackendHttp.ResolveApiPath(baseUrl, "chat/completions");
 
     public async Task<ChatCompletion> CompleteAsync(
         ChatCompletionRequest request, string model, CancellationToken ct)
     {
         using var httpRequest = BuildHttpRequest(request, model, stream: false, injectUsage: false);
+        using var response = await BackendHttp.SendAsync(_http, httpRequest, Name, ct);
+        await BackendHttp.EnsureSuccessAsync(response, Name, ct);
 
-        HttpResponseMessage response;
+        var body = await response.Content.ReadAsStringAsync(ct);
         try
         {
-            response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new BackendException(Name, 502, Truncate($"Transport error: {ex.Message}"), ex);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw new BackendException(Name, 504, Truncate($"Request timed out: {ex.Message}"), ex);
-        }
-
-        using (response)
-        {
-            if (!response.IsSuccessStatusCode)
+            var completion = JsonSerializer.Deserialize<ChatCompletion>(body, ProtocolJson.Options);
+            if (completion is null)
             {
-                var preview = await ReadBoundedBodyAsync(response.Content, ErrorBodyLimit, ct);
-                throw new BackendException(Name, (int)response.StatusCode, preview);
+                throw new BackendException(Name, 502, "Upstream returned an empty completion body.");
             }
 
-            var body = await response.Content.ReadAsStringAsync(ct);
-            try
-            {
-                var completion = JsonSerializer.Deserialize<ChatCompletion>(body, ProtocolJson.Options);
-                if (completion is null)
-                {
-                    throw new BackendException(Name, 502, "Upstream returned an empty completion body.");
-                }
-
-                return completion;
-            }
-            catch (JsonException ex)
-            {
-                throw new BackendException(Name, 502, Truncate(body), ex);
-            }
+            return completion;
+        }
+        catch (JsonException ex)
+        {
+            throw new BackendException(Name, 502, BackendHttp.Truncate(body), ex);
         }
     }
 
@@ -94,102 +62,51 @@ public sealed class OpenAiCompatibleBackend(string name, string baseUrl, string?
         [EnumeratorCancellation] CancellationToken ct)
     {
         using var httpRequest = BuildHttpRequest(request, model, stream: true, injectUsage: true);
+        using var response = await BackendHttp.SendAsync(_http, httpRequest, Name, ct);
+        await BackendHttp.EnsureSuccessAsync(response, Name, ct);
 
-        HttpResponseMessage response;
-        try
+        var stream = await BackendHttp.OpenResponseStreamAsync(response, Name, ct);
+        await using (stream)
         {
-            response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new BackendException(Name, 502, Truncate($"Transport error: {ex.Message}"), ex);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw new BackendException(Name, 504, Truncate($"Request timed out: {ex.Message}"), ex);
-        }
+            using var reader = new StreamReader(stream, Encoding.UTF8);
 
-        using (response)
-        {
-            if (!response.IsSuccessStatusCode)
+            while (true)
             {
-                var preview = await ReadBoundedBodyAsync(response.Content, ErrorBodyLimit, ct);
-                throw new BackendException(Name, (int)response.StatusCode, preview);
-            }
-
-            Stream stream;
-            try
-            {
-                stream = await response.Content.ReadAsStreamAsync(ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or HttpRequestException)
-            {
-                throw new BackendException(Name, 502, Truncate($"Stream error: {ex.Message}"), ex);
-            }
-
-            await using (stream)
-            {
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-
-                while (true)
+                var line = await BackendHttp.ReadLineAsync(reader, Name, ct);
+                if (line is null)
                 {
-                    string? line;
-                    try
-                    {
-                        line = await reader.ReadLineAsync(ct);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
-                    {
-                        throw new BackendException(Name, 502, Truncate($"Stream disconnected: {ex.Message}"), ex);
-                    }
+                    yield break;
+                }
 
-                    if (line is null)
-                    {
-                        yield break;
-                    }
+                if (!line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    continue;
+                }
 
-                    if (!line.StartsWith("data:", StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
+                var payload = line["data:".Length..].Trim();
+                if (payload.Length == 0)
+                {
+                    continue;
+                }
 
-                    var payload = line["data:".Length..].Trim();
-                    if (payload.Length == 0)
-                    {
-                        continue;
-                    }
+                if (payload == "[DONE]")
+                {
+                    yield break;
+                }
 
-                    if (payload == "[DONE]")
-                    {
-                        yield break;
-                    }
+                ChatCompletionChunk? chunk;
+                try
+                {
+                    chunk = JsonSerializer.Deserialize<ChatCompletionChunk>(payload, ProtocolJson.Options);
+                }
+                catch (JsonException ex)
+                {
+                    throw new BackendException(Name, 502, BackendHttp.Truncate(payload), ex);
+                }
 
-                    ChatCompletionChunk? chunk;
-                    try
-                    {
-                        chunk = JsonSerializer.Deserialize<ChatCompletionChunk>(payload, ProtocolJson.Options);
-                    }
-                    catch (JsonException ex)
-                    {
-                        throw new BackendException(Name, 502, Truncate(payload), ex);
-                    }
-
-                    if (chunk is not null)
-                    {
-                        yield return chunk;
-                    }
+                if (chunk is not null)
+                {
+                    yield return chunk;
                 }
             }
         }
@@ -269,41 +186,4 @@ public sealed class OpenAiCompatibleBackend(string name, string baseUrl, string?
             Extra = extra
         };
     }
-
-    private static async Task<string> ReadBoundedBodyAsync(
-        HttpContent content, int maxChars, CancellationToken ct)
-    {
-        try
-        {
-            await using var stream = await content.ReadAsStreamAsync(ct);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            var buffer = new char[Math.Min(1024, maxChars)];
-            var builder = new StringBuilder();
-
-            while (builder.Length < maxChars)
-            {
-                var toRead = Math.Min(buffer.Length, maxChars - builder.Length);
-                var read = await reader.ReadAsync(buffer.AsMemory(0, toRead), ct);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                builder.Append(buffer, 0, read);
-            }
-
-            return builder.ToString();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException)
-        {
-            return string.Empty;
-        }
-    }
-
-    private static string Truncate(string text) =>
-        text.Length <= ErrorBodyLimit ? text : text[..ErrorBodyLimit];
 }

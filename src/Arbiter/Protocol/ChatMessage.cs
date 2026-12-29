@@ -23,4 +23,23 @@ public class ChatMessage
 
     [JsonExtensionData]
     public IDictionary<string, JsonElement> Extra { get; set; } = new Dictionary<string, JsonElement>();
+
+    /// <summary>
+    /// Copies this message, optionally replacing <paramref name="content"/> and
+    /// <paramref name="toolCalls"/>. Passing null keeps the original value.
+    /// </summary>
+    public ChatMessage Clone(
+        MessageContent? content = null,
+        List<ChatToolCall>? toolCalls = null)
+    {
+        return new ChatMessage
+        {
+            Role = Role,
+            Content = content ?? Content,
+            ToolCalls = toolCalls ?? ToolCalls,
+            ToolCallId = ToolCallId,
+            Name = Name,
+            Extra = new Dictionary<string, JsonElement>(Extra)
+        };
+    }
 }

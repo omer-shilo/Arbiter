@@ -1,6 +1,10 @@
 using Arbiter.Config;
+using Arbiter.Routing.Escalation;
 using Arbiter.Routing.Stage1;
+using Arbiter.Routing.Stage2;
+using Arbiter.Streaming;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -18,6 +22,21 @@ public static class RoutingRegistration
             return new BackendResolver(options, sp.GetRequiredService<ILogger<BackendResolver>>());
         });
         services.AddStage1EligibilityGate();
+
+        services.TryAddSingleton(sp =>
+            new PreTurnEscalationCheck(sp.GetRequiredService<IOptions<GatewayOptions>>().Value));
+        services.TryAddSingleton<HandoffCompactor>();
+        services.TryAddSingleton(sp =>
+            new InFlightToolBuffer(sp.GetRequiredService<IOptions<GatewayOptions>>().Value));
+        services.TryAddSingleton<ICloudEgressChain, PassThroughCloudEgressChain>();
+        services.TryAddSingleton<EscalationOrchestrator>();
+        services.TryAddSingleton<IDecisionModel>(sp =>
+        {
+            var options = sp.GetRequiredService<IOptions<GatewayOptions>>().Value;
+            var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+            return DecisionModelFactory.Create(options, http);
+        });
+        services.TryAddSingleton<HybridRouter>();
         return services;
     }
 }

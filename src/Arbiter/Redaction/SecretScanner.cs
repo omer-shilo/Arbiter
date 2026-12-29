@@ -104,7 +104,7 @@ public sealed class SecretScanner
             string placeholder;
             do
             {
-                placeholder = $"__SECRET_{_nextIndex:D2}__";
+                placeholder = SecretPlaceholder.Format(_nextIndex);
                 _nextIndex++;
             } while (_placeholderToSecret.ContainsKey(placeholder));
 
@@ -219,22 +219,14 @@ public sealed class SecretScanner
             if (message is null)
                 continue;
 
-            var copy = new ChatMessage
-            {
-                Role = message.Role,
-                ToolCallId = message.ToolCallId,
-                Name = message.Name,
-                Extra = new Dictionary<string, JsonElement>(message.Extra),
-            };
+            MessageContent? redactedContent = message.Content is { } content
+                ? RedactContent(content, context, redactedSegments)
+                : null;
 
-            if (message.Content is { } content)
-            {
-                copy.Content = RedactContent(content, context, redactedSegments);
-            }
-
+            List<ChatToolCall>? redactedToolCalls = null;
             if (message.ToolCalls is not null)
             {
-                copy.ToolCalls = new List<ChatToolCall>(message.ToolCalls.Count);
+                redactedToolCalls = new List<ChatToolCall>(message.ToolCalls.Count);
                 foreach (var toolCall in message.ToolCalls)
                 {
                     if (toolCall is null)
@@ -245,7 +237,7 @@ public sealed class SecretScanner
                     var redactedArguments = context.RedactSegment(arguments);
                     redactedSegments.Add(redactedArguments);
 
-                    copy.ToolCalls.Add(new ChatToolCall
+                    redactedToolCalls.Add(new ChatToolCall
                     {
                         Id = toolCall.Id,
                         Type = toolCall.Type,
@@ -260,7 +252,7 @@ public sealed class SecretScanner
                 }
             }
 
-            redactedMessages.Add(copy);
+            redactedMessages.Add(message.Clone(redactedContent, redactedToolCalls));
         }
 
         var combined = string.Join("\n", redactedSegments);
@@ -277,7 +269,7 @@ public sealed class SecretScanner
         {
             var redacted = context.RedactSegment(raw.GetString() ?? string.Empty);
             segments.Add(redacted);
-            return MessageContent.FromJson(JsonSerializer.SerializeToElement(redacted));
+            return MessageContent.FromText(redacted);
         }
 
         if (raw.ValueKind == JsonValueKind.Array)

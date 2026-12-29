@@ -306,15 +306,7 @@ public sealed class ToolPruner
 
     private static ContextInfo BuildContext(List<ChatMessage> messages)
     {
-        var latestUserText = string.Empty;
-        for (var i = messages.Count - 1; i >= 0; i--)
-        {
-            if (string.Equals(messages[i].Role, "user", StringComparison.OrdinalIgnoreCase))
-            {
-                latestUserText = ExtractText(messages[i]);
-                break;
-            }
-        }
+        var latestUserText = messages.FindLatestUserText() ?? string.Empty;
 
         var lastAssistantText = string.Empty;
         for (var i = messages.Count - 1; i >= 0; i--)

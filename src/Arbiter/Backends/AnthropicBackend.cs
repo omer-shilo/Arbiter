@@ -13,7 +13,6 @@ public sealed partial class AnthropicBackend : IChatBackend
     private const string AnthropicName = "cloud-anthropic";
     private const string AnthropicVersion = "2023-06-01";
     private const int DefaultMaxTokens = 8192;
-    private const int ErrorBodyLimit = 4096;
 
     private readonly string _name;
     private readonly string _baseUrl;
@@ -52,55 +51,25 @@ public sealed partial class AnthropicBackend : IChatBackend
     /// Resolves the Anthropic Messages endpoint for a configured base URL. Base URLs ending in
     /// "/v1" get "/messages" appended; root URLs get "/v1/messages".
     /// </summary>
-    public static string ResolveMessagesPath(string baseUrl)
-    {
-        var trimmed = baseUrl.TrimEnd('/');
-        return trimmed.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
-            ? trimmed + "/messages"
-            : trimmed + "/v1/messages";
-    }
+    public static string ResolveMessagesPath(string baseUrl) =>
+        BackendHttp.ResolveApiPath(baseUrl, "messages");
 
     public async Task<ChatCompletion> CompleteAsync(
         ChatCompletionRequest request, string model, CancellationToken ct)
     {
         EnsureConfigured();
         using var httpRequest = BuildHttpRequest(request, model, stream: false);
+        using var response = await BackendHttp.SendAsync(_http, httpRequest, _name, ct);
+        await BackendHttp.EnsureSuccessAsync(response, _name, ct);
 
-        HttpResponseMessage response;
+        var json = await response.Content.ReadAsStringAsync(ct);
         try
         {
-            response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, ct);
+            return TranslateResponse(json, string.IsNullOrWhiteSpace(model) ? request.Model : model);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (JsonException ex)
         {
-            throw;
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new BackendException(_name, 502, Truncate($"Transport error: {ex.Message}"), ex);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw new BackendException(_name, 504, Truncate($"Request timed out: {ex.Message}"), ex);
-        }
-
-        using (response)
-        {
-            if (!response.IsSuccessStatusCode)
-            {
-                var preview = await ReadBoundedBodyAsync(response.Content, ErrorBodyLimit, ct);
-                throw new BackendException(_name, (int)response.StatusCode, preview);
-            }
-
-            var json = await response.Content.ReadAsStringAsync(ct);
-            try
-            {
-                return TranslateResponse(json, string.IsNullOrWhiteSpace(model) ? request.Model : model);
-            }
-            catch (JsonException ex)
-            {
-                throw new BackendException(_name, 502, Truncate(json), ex);
-            }
+            throw new BackendException(_name, 502, BackendHttp.Truncate(json), ex);
         }
     }
 
@@ -581,7 +550,7 @@ public sealed partial class AnthropicBackend : IChatBackend
         MessageContent? content = null;
         if (hasTextBlock)
         {
-            content = MessageContent.FromJson(JsonSerializer.SerializeToElement(text.ToString()));
+            content = MessageContent.FromText(text.ToString());
         }
 
         Usage? usage = null;
@@ -666,43 +635,6 @@ public sealed partial class AnthropicBackend : IChatBackend
             : defaultValue;
     }
 
-    private static async Task<string> ReadBoundedBodyAsync(
-        HttpContent content, int maxChars, CancellationToken ct)
-    {
-        try
-        {
-            await using var stream = await content.ReadAsStreamAsync(ct);
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            var buffer = new char[Math.Min(1024, maxChars)];
-            var builder = new StringBuilder();
-
-            while (builder.Length < maxChars)
-            {
-                var toRead = Math.Min(buffer.Length, maxChars - builder.Length);
-                var read = await reader.ReadAsync(buffer.AsMemory(0, toRead), ct);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                builder.Append(buffer, 0, read);
-            }
-
-            return builder.ToString();
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException)
-        {
-            return string.Empty;
-        }
-    }
-
-    private static string Truncate(string text) =>
-        text.Length <= ErrorBodyLimit ? text : text[..ErrorBodyLimit];
-
     public async IAsyncEnumerable<ChatCompletionChunk> StreamAsync(
         ChatCompletionRequest request,
         string model,
@@ -710,50 +642,13 @@ public sealed partial class AnthropicBackend : IChatBackend
     {
         EnsureConfigured();
         using var httpRequest = BuildHttpRequest(request, model, stream: true);
+        using var response = await BackendHttp.SendAsync(_http, httpRequest, _name, ct);
+        await BackendHttp.EnsureSuccessAsync(response, _name, ct);
 
-        HttpResponseMessage response;
-        try
+        var stream = await BackendHttp.OpenResponseStreamAsync(response, _name, ct);
+        await using (stream)
         {
-            response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, ct);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new BackendException(_name, 502, Truncate($"Transport error: {ex.Message}"), ex);
-        }
-        catch (OperationCanceledException ex)
-        {
-            throw new BackendException(_name, 504, Truncate($"Request timed out: {ex.Message}"), ex);
-        }
-
-        using (response)
-        {
-            if (!response.IsSuccessStatusCode)
-            {
-                var preview = await ReadBoundedBodyAsync(response.Content, ErrorBodyLimit, ct);
-                throw new BackendException(_name, (int)response.StatusCode, preview);
-            }
-
-            Stream stream;
-            try
-            {
-                stream = await response.Content.ReadAsStreamAsync(ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or HttpRequestException)
-            {
-                throw new BackendException(_name, 502, Truncate($"Stream error: {ex.Message}"), ex);
-            }
-
-            await using (stream)
-            {
-                using var reader = new StreamReader(stream, Encoding.UTF8);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
                 var state = new AnthropicStreamState(
                     string.IsNullOrWhiteSpace(model) ? request.Model : model,
                     DateTimeOffset.UtcNow.ToUnixTimeSeconds());
@@ -763,21 +658,7 @@ public sealed partial class AnthropicBackend : IChatBackend
 
                 while (true)
                 {
-                    string? line;
-                    try
-                    {
-                        line = await reader.ReadLineAsync(ct);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        throw;
-                    }
-                    catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
-                    {
-                        throw new BackendException(
-                            _name, 502, Truncate($"Stream disconnected: {ex.Message}"), ex);
-                    }
-
+                    var line = await BackendHttp.ReadLineAsync(reader, _name, ct);
                     if (line is null)
                     {
                         if (data.Length > 0)
@@ -855,7 +736,6 @@ public sealed partial class AnthropicBackend : IChatBackend
                     throw new BackendException(
                         _name, 502, "Anthropic stream ended before message_stop.");
                 }
-            }
         }
     }
 
@@ -893,7 +773,7 @@ public sealed partial class AnthropicBackend : IChatBackend
             }
             catch (JsonException ex)
             {
-                throw new BackendException(backendName, 502, Truncate(data), ex);
+                throw new BackendException(backendName, 502, BackendHttp.Truncate(data), ex);
             }
 
             using (document)
@@ -1058,8 +938,7 @@ public sealed partial class AnthropicBackend : IChatBackend
                         {
                             Delta = new ChatDelta
                             {
-                                Content = MessageContent.FromJson(
-                                    JsonSerializer.SerializeToElement(text))
+                                Content = MessageContent.FromText(text)
                             }
                         }
                     }));
@@ -1184,7 +1063,7 @@ public sealed partial class AnthropicBackend : IChatBackend
                 }
             }
 
-            throw new BackendException(backendName, 502, Truncate(message));
+            throw new BackendException(backendName, 502, BackendHttp.Truncate(message));
         }
 
         private ChatCompletionChunk NewChunk(

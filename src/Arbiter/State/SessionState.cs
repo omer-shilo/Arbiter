@@ -20,6 +20,8 @@ public class SessionState
     public int CompressedThroughIndex { get; set; } = -1;
     public List<string> PinnedToolNames { get; set; } = new();
     public bool LocalPinned { get; set; }
+    public List<string> ErrorFingerprintToolHashes { get; set; } = new();
+    public Dictionary<string, int> ErrorFingerprintCounts { get; set; } = new(StringComparer.Ordinal);
 
     public void AddToolHash(string hash)
     {
@@ -51,6 +53,8 @@ public class SessionState
         state ??= new SessionState();
         state.RecentToolHashes ??= new List<string>();
         state.PinnedToolNames ??= new List<string>();
+        state.ErrorFingerprintToolHashes ??= new List<string>();
+        state.ErrorFingerprintCounts ??= new Dictionary<string, int>(StringComparer.Ordinal);
         if (state.RecentToolHashes.Count > RecentToolHashesCapacity)
         {
             state.RecentToolHashes.RemoveRange(

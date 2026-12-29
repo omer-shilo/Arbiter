@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
-using System.Text.RegularExpressions;
 
 namespace Arbiter.Redaction;
 
@@ -112,17 +111,14 @@ public sealed class RedactionScope
         string placeholder;
         do
         {
-            placeholder = $"__SECRET_{entry.NextIndex:D2}__";
+            placeholder = SecretPlaceholder.Format(entry.NextIndex);
             entry.NextIndex++;
         } while (entry.Placeholders.ContainsKey(placeholder));
         return placeholder;
     }
 
-    private static int ParsePlaceholderIndex(string placeholder)
-    {
-        var match = Regex.Match(placeholder, @"^__SECRET_(\d+)__$");
-        return match.Success && int.TryParse(match.Groups[1].Value, out var index) ? index : int.MaxValue;
-    }
+    private static int ParsePlaceholderIndex(string placeholder) =>
+        SecretPlaceholder.TryParseIndex(placeholder, out var index) ? index : int.MaxValue;
 
     private static string RewritePlaceholders(string text, IReadOnlyDictionary<string, string> rewrites)
     {

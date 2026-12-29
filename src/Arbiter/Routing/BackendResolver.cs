@@ -48,17 +48,21 @@ public sealed partial class BackendResolver
         }
     }
 
-    private BackendTarget ResolveCloud()
+    private BackendTarget ResolveCloud() => ResolveCloudTarget(_options);
+
+    public static BackendTarget ResolveCloudTarget(GatewayOptions options)
     {
-        var provider = (_options.Cloud.DefaultProvider ?? string.Empty).Trim();
+        ArgumentNullException.ThrowIfNull(options);
+
+        var provider = (options.Cloud.DefaultProvider ?? string.Empty).Trim();
         if (string.Equals(provider, "anthropic", StringComparison.OrdinalIgnoreCase))
         {
-            return new BackendTarget("cloud-anthropic", _options.Cloud.Anthropic.Model);
+            return new BackendTarget("cloud-anthropic", options.Cloud.Anthropic.Model);
         }
 
         if (string.Equals(provider, "openai", StringComparison.OrdinalIgnoreCase))
         {
-            return new BackendTarget("cloud-openai", _options.Cloud.OpenAi.Model);
+            return new BackendTarget("cloud-openai", options.Cloud.OpenAi.Model);
         }
 
         throw new BackendNotConfiguredException(

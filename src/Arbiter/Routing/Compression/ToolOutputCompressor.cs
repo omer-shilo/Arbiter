@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Arbiter.Backends;
 using Arbiter.Protocol;
 using Arbiter.State;
@@ -63,7 +62,7 @@ public static class ToolOutputCompressor
                 continue;
             }
 
-            result.Add(CloneWithContent(message, CompressedPrefix + summary));
+            result.Add(message.Clone(content: MessageContent.FromText(CompressedPrefix + summary)));
             highestCompressedIndex = i;
         }
 
@@ -88,8 +87,7 @@ public static class ToolOutputCompressor
                 new ChatMessage
                 {
                     Role = "user",
-                    Content = MessageContent.FromJson(
-                        JsonSerializer.SerializeToElement(SummarizationPrompt + "\n\n" + truncated))
+                    Content = MessageContent.FromText(SummarizationPrompt + "\n\n" + truncated)
                 }
             ]
         };
@@ -117,18 +115,5 @@ public static class ToolOutputCompressor
                 ex, "Tool-output compression failed; passing message through uncompressed.");
             return null;
         }
-    }
-
-    private static ChatMessage CloneWithContent(ChatMessage message, string content)
-    {
-        return new ChatMessage
-        {
-            Role = message.Role,
-            Content = MessageContent.FromJson(JsonSerializer.SerializeToElement(content)),
-            ToolCalls = message.ToolCalls,
-            ToolCallId = message.ToolCallId,
-            Name = message.Name,
-            Extra = new Dictionary<string, JsonElement>(message.Extra)
-        };
     }
 }

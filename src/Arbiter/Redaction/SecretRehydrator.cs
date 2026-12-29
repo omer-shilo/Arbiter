@@ -6,7 +6,7 @@ namespace Arbiter.Redaction;
 public static class SecretRehydrator
 {
     internal static readonly Regex PlaceholderPattern = new(
-        @"__SECRET_\d+__",
+        Regex.Escape(SecretPlaceholder.Prefix) + @"\d+" + Regex.Escape(SecretPlaceholder.Suffix),
         RegexOptions.Compiled | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
