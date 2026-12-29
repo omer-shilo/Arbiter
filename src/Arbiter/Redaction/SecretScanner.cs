@@ -12,6 +12,7 @@ namespace Arbiter.Redaction;
 public sealed class SecretScanner
 {
     private const int EntropyMinLength = 20;
+    private const int EntropyMinSymbolFreeLength = 24;
     private const double EntropyMinBitsPerChar = 4.0;
 
     // Ordered named regex rules. Earlier rules win when spans overlap (e.g. Anthropic before OpenAI).
@@ -120,9 +121,11 @@ public sealed class SecretScanner
 
     /// <summary>
     /// Small, documented entropy heuristic:
-    /// a candidate must be at least 20 chars long, contain upper case, lower case, a digit and
-    /// a non-alphanumeric symbol, have Shannon entropy &gt;= 4.0 bits/char, and not look like a
-    /// mostly-letter English word/camelCase identifier (vowel ratio between 25% and 65%).
+    /// a candidate must be at least 20 chars long, contain upper case, lower case and a digit,
+    /// have Shannon entropy &gt;= 4.0 bits/char, and not look like a mostly-letter English
+    /// word/camelCase identifier (vowel ratio between 25% and 65%). A non-alphanumeric symbol is
+    /// expected for 20–23 char tokens; longer mixed-case digit tokens (base64-style secrets) are
+    /// still accepted without one.
     /// </summary>
     private static bool IsEntropyCandidate(string token)
     {
@@ -135,7 +138,10 @@ public sealed class SecretScanner
             else hasSymbol = true;
         }
 
-        if (!hasLower || !hasUpper || !hasDigit || !hasSymbol)
+        if (!hasLower || !hasUpper || !hasDigit)
+            return false;
+
+        if (!hasSymbol && token.Length < EntropyMinSymbolFreeLength)
             return false;
 
         if (LooksLikeDictionaryWord(token))

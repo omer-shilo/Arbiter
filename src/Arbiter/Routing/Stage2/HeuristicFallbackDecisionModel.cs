@@ -28,6 +28,7 @@ public sealed class HeuristicFallbackDecisionModel : IDecisionModel
     public Task<SystemOneDecision> DecideAsync(StateSummary summary, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(summary);
+        ct.ThrowIfCancellationRequested();
 
         var text = summary.PromptSnippet ?? string.Empty;
 

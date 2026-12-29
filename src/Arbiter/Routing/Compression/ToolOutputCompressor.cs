@@ -27,27 +27,30 @@ public static class ToolOutputCompressor
         IChatBackend fastBackend,
         string fastModel,
         CancellationToken ct,
-        ILogger? logger = null)
+        ILogger? logger = null,
+        int compressionThresholdTokens = CompressionThresholdTokens)
     {
         if (state.Phase is not (SessionPhase.CloudLedActive or SessionPhase.CloudEscalated))
         {
             return messages;
         }
 
+        var threshold = Math.Max(1, compressionThresholdTokens);
         var result = new List<ChatMessage>(messages.Count);
         var highestCompressedIndex = state.CompressedThroughIndex;
 
         for (var i = 0; i < messages.Count; i++)
         {
             var message = messages[i];
-            if (message.Role != "tool" || i <= state.CompressedThroughIndex)
+            if (!string.Equals(message.Role, "tool", StringComparison.OrdinalIgnoreCase) ||
+                i <= state.CompressedThroughIndex)
             {
                 result.Add(message);
                 continue;
             }
 
             var text = message.Content?.ExtractText() ?? string.Empty;
-            if (TokenEstimator.Estimate(text) <= CompressionThresholdTokens)
+            if (TokenEstimator.Estimate(text) <= threshold)
             {
                 result.Add(message);
                 continue;

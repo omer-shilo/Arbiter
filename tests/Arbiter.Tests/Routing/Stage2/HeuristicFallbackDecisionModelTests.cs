@@ -32,4 +32,16 @@ public class HeuristicFallbackDecisionModelTests
         Assert.Empty(decision.McpDomains);
         Assert.Null(decision.Raw);
     }
+
+    [Fact]
+    public async Task CancelledToken_IsObserved()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            new HeuristicFallbackDecisionModel().DecideAsync(
+                new StateSummary { PromptSnippet = "fix a typo" },
+                cts.Token));
+    }
 }

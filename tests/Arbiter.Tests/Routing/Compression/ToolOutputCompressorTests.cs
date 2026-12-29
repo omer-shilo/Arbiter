@@ -150,6 +150,42 @@ public class ToolOutputCompressorTests
     }
 
     [Fact]
+    public async Task Threshold_CanBeSuppliedFromConfiguredLimit()
+    {
+        var message = ToolMessage(TextOfTokens(5000));
+        var messages = new List<ChatMessage> { message };
+        var state = CloudState();
+        var backend = new StubChatBackend();
+
+        var result = await ToolOutputCompressor.CompressIfNeededAsync(
+            messages, state, backend, "qwen3:4b", CancellationToken.None,
+            compressionThresholdTokens: 6000);
+
+        Assert.Equal(0, backend.CompleteCalls);
+        Assert.Same(message, result[0]);
+        Assert.Equal(-1, state.CompressedThroughIndex);
+    }
+
+    [Fact]
+    public async Task ToolRole_IsMatchedCaseInsensitively()
+    {
+        var message = new ChatMessage
+        {
+            Role = "Tool",
+            ToolCallId = "call_1",
+            Content = Text(TextOfTokens(5000))
+        };
+        var state = CloudState();
+        var backend = new StubChatBackend();
+
+        var result = await ToolOutputCompressor.CompressIfNeededAsync(
+            new List<ChatMessage> { message }, state, backend, "qwen3:4b", CancellationToken.None);
+
+        Assert.Equal(1, backend.CompleteCalls);
+        Assert.Equal(ToolOutputCompressor.CompressedPrefix + Summary, result[0].Content!.Value.ExtractText());
+    }
+
+    [Fact]
     public async Task BackendRequest_UsesSummarizationPrompt_TruncatedText_AndFastModel()
     {
         var tail = "TAIL_MARKER";

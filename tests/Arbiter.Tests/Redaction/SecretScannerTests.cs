@@ -99,6 +99,23 @@ public class SecretScannerTests
     }
 
     [Fact]
+    public void EntropyPass_RedactsLongBase64ishTokenWithoutSymbols()
+    {
+        var scanner = new SecretScanner();
+        const string token = "Zx9Qm2Lp7Rt4Vw8Ky3Nb6Hc1Fd5Jg0SAb";
+        Assert.True(token.Length >= 24);
+        Assert.DoesNotContain("+", token);
+        Assert.DoesNotContain("/", token);
+        Assert.DoesNotContain("=", token);
+
+        var result = scanner.Redact($"value {token} end");
+
+        Assert.DoesNotContain(token, result.Redacted);
+        Assert.Equal("value __SECRET_01__ end", result.Redacted);
+        Assert.Equal(token, result.Placeholders["__SECRET_01__"]);
+    }
+
+    [Fact]
     public void EntropyPass_LeavesOrdinaryProseAndIdentifiersAlone()
     {
         var scanner = new SecretScanner();
