@@ -10,8 +10,4 @@
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
   </ItemGroup>
 
-  <ItemGroup>
-    <InternalsVisibleTo Include="Arbiter.Tests" />
-  </ItemGroup>
-
 </Project>

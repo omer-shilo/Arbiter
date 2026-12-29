@@ -95,26 +95,75 @@ public class MalformedToolCallDetectorTests
     }
 
     [Fact]
-    public void Repair_StripsTrailingCommasAndEscapesRawNewlines()
+    public void TrailingCommaInArrayAndObject_RepairRescuesFixture()
     {
-        Assert.Equal("{\"a\": 1}", MalformedToolCallDetector.Repair("{\"a\": 1,}"));
-        Assert.Equal("{\"a\": [1, 2]}", MalformedToolCallDetector.Repair("{\"a\": [1, 2,]}"));
+        var detector = new MalformedToolCallDetector();
 
-        // A raw newline inside a string is escaped; existing escapes are kept.
-        var broken = "{\"text\": \"line1\nline2\\nkeep\",}";
-        var repaired = MalformedToolCallDetector.Repair(broken);
-        Assert.Equal("{\"text\": \"line1\\nline2\\nkeep\"}", repaired);
-        using var doc = JsonDocument.Parse(repaired);
-        Assert.Equal("line1\nline2\nkeep", doc.RootElement.GetProperty("text").GetString());
+        // Invalid JSON with a non-trailing comma, a trailing comma in an array,
+        // and a trailing comma in the object — all repaired in one pass.
+        var signal = detector.Detect(
+            new List<ChatToolCall> { Call("echo", "{\"values\": [1, 2,], \"a\": 1, \"b\": 2,}") },
+            new List<ChatTool> { Tool("echo") });
+
+        Assert.Null(signal);
+    }
+
+    [Theory]
+    [InlineData("{\"text\": \"line1\nline2\",}")]
+    [InlineData("{\"text\": \"line1\rline2\",}")]
+    public void RawNewlineInString_RepairRescuesFixture(string arguments)
+    {
+        var detector = new MalformedToolCallDetector();
+
+        // A raw newline/carriage-return inside a string plus a trailing comma is
+        // invalid; repair escapes the newline and strips the comma.
+        var signal = detector.Detect(
+            new List<ChatToolCall> { Call("echo", arguments) },
+            new List<ChatTool> { Tool("echo") });
+
+        Assert.Null(signal);
     }
 
     [Fact]
-    public void Repair_KeepsCommaBraceInsideStrings()
+    public void RawNewlineInsideString_IsEscapedNotDropped()
     {
-        // The ',}' inside the string literal must not be treated as a trailing comma.
-        var broken = "{\"pattern\": \"a,}\", \"n\": 1,}";
-        var repaired = MalformedToolCallDetector.Repair(broken);
-        Assert.Equal("{\"pattern\": \"a,}\", \"n\": 1}", repaired);
+        // The required field name contains a real newline; repair must escape the raw
+        // newline in the argument key (not drop it) for the required check to match.
+        var tool = new ChatTool
+        {
+            Function = new ChatFunction
+            {
+                Name = "newline_key",
+                Parameters = JsonSerializer.Deserialize<JsonElement>("""{"required": ["line1\nline2"]}""")
+            }
+        };
+
+        var signal = new MalformedToolCallDetector().Detect(
+            new List<ChatToolCall> { Call("newline_key", "{\"line1\nline2\": 1,}") },
+            new List<ChatTool> { tool });
+
+        Assert.Null(signal);
+    }
+
+    [Fact]
+    public void CommaBraceInsideStringKey_IsNotStrippedByRepair()
+    {
+        // A naive repair would strip the ',}' inside the key, turning it into "a}"
+        // and failing the required-field check; the string-aware repair keeps it.
+        var tool = new ChatTool
+        {
+            Function = new ChatFunction
+            {
+                Name = "weird",
+                Parameters = JsonSerializer.Deserialize<JsonElement>("""{"required": ["a,}"]}""")
+            }
+        };
+
+        var signal = new MalformedToolCallDetector().Detect(
+            new List<ChatToolCall> { Call("weird", "{\"a,}\": 1,}") },
+            new List<ChatTool> { tool });
+
+        Assert.Null(signal);
     }
 
     [Fact]

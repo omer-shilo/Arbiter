@@ -22,6 +22,26 @@ public static class CanonicalJson
         return builder.ToString();
     }
 
+    /// <summary>
+    /// Attempts to canonicalize <paramref name="json"/> without throwing.
+    /// </summary>
+    /// <param name="json">The JSON to canonicalize.</param>
+    /// <param name="canonical">The canonical JSON string, or null when invalid.</param>
+    /// <returns>True when the input is valid JSON; otherwise false.</returns>
+    public static bool TryCanonicalize(string json, out string? canonical)
+    {
+        try
+        {
+            canonical = Canonicalize(json);
+            return true;
+        }
+        catch (JsonException)
+        {
+            canonical = null;
+            return false;
+        }
+    }
+
     private static void WriteElement(JsonElement element, StringBuilder builder)
     {
         switch (element.ValueKind)

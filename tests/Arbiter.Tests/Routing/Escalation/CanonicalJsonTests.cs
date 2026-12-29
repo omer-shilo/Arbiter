@@ -71,4 +71,18 @@ public class CanonicalJsonTests
     {
         Assert.ThrowsAny<JsonException>(() => CanonicalJson.Canonicalize("{not json"));
     }
+
+    [Fact]
+    public void TryCanonicalize_ValidJson_ReturnsTrueWithCanonicalOutput()
+    {
+        Assert.True(CanonicalJson.TryCanonicalize("""{"b": 1, "a": 2}""", out var canonical));
+        Assert.Equal("""{"a":2,"b":1}""", canonical);
+    }
+
+    [Fact]
+    public void TryCanonicalize_InvalidJson_ReturnsFalseWithNullOutput()
+    {
+        Assert.False(CanonicalJson.TryCanonicalize("{not json", out var canonical));
+        Assert.Null(canonical);
+    }
 }

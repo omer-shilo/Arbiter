@@ -1,6 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Arbiter.Protocol;
 using Arbiter.State;
 
@@ -18,6 +17,11 @@ public sealed class ToolLoopDetector
     /// <see cref="EscalationSignalKind.ToolLoop"/> signal when a hash repeats
     /// within the window, otherwise null.
     /// </summary>
+    /// <remarks>
+    /// Arguments that are not valid JSON (owned by
+    /// <see cref="MalformedToolCallDetector"/>) hash as raw text so the loop
+    /// detector stays total and never throws on malformed input.
+    /// </remarks>
     public EscalationSignal? Observe(List<ChatToolCall> calls, SessionState state)
     {
         ArgumentNullException.ThrowIfNull(calls);
@@ -48,26 +52,14 @@ public sealed class ToolLoopDetector
     /// SHA256(toolName + "\0" + canonicalJson(arguments)) — the NUL delimiter
     /// keeps ("ab", "c") from colliding with ("a", "bc").
     /// </summary>
-    internal static string Hash(ChatToolCall call)
+    private static string Hash(ChatToolCall call)
     {
         var name = call.Function.Name ?? string.Empty;
         var arguments = call.Function.Arguments ?? string.Empty;
-        var canonical = CanonicalizeOrRaw(arguments);
+        var canonical = CanonicalJson.TryCanonicalize(arguments, out var result)
+            ? result!
+            : arguments;
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(name + "\0" + canonical));
         return Convert.ToHexString(bytes);
-    }
-
-    private static string CanonicalizeOrRaw(string arguments)
-    {
-        try
-        {
-            return CanonicalJson.Canonicalize(arguments);
-        }
-        catch (JsonException)
-        {
-            // Malformed arguments are the MalformedToolCallDetector's concern;
-            // hash them as-is so loop detection keeps working.
-            return arguments;
-        }
     }
 }

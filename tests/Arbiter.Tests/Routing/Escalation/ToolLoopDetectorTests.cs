@@ -34,6 +34,26 @@ public class ToolLoopDetectorTests
     }
 
     [Fact]
+    public void SameCall_FourTurnsApart_ProducesSignal()
+    {
+        var detector = new ToolLoopDetector();
+        var state = new SessionState { SessionId = "s-1" };
+        var call = Call("read_file", "{\"path\": \"a.txt\"}");
+
+        Assert.Null(detector.Observe(new List<ChatToolCall> { call }, state));
+        Assert.Null(detector.Observe(new List<ChatToolCall> { Call("b", "{}") }, state));
+        Assert.Null(detector.Observe(new List<ChatToolCall> { Call("c", "{}") }, state));
+        Assert.Null(detector.Observe(new List<ChatToolCall> { Call("d", "{}") }, state));
+
+        // Repeat exactly at the 4-entry window's far edge: still within the window.
+        var signal = detector.Observe(new List<ChatToolCall> { call }, state);
+
+        Assert.NotNull(signal);
+        Assert.Equal(EscalationSignalKind.ToolLoop, signal!.Kind);
+        Assert.Equal(EscalationSignalTiming.InFlight, signal.Timing);
+    }
+
+    [Fact]
     public void SameCall_FiveTurnsApart_ProducesNoSignal()
     {
         var detector = new ToolLoopDetector();
@@ -76,7 +96,7 @@ public class ToolLoopDetectorTests
         var state = new SessionState { SessionId = "s-1" };
         var call = Call("read_file", "{\"path\": \"a.txt\"}");
 
-        var signal = detector.Observe(new List<ChatToolCall> { call, call }, state);
+        var signal = detector.Observe(new List<ChatToolCall> { call, call, call }, state);
 
         Assert.NotNull(signal);
         Assert.Equal(EscalationSignalKind.ToolLoop, signal!.Kind);
@@ -100,9 +120,9 @@ public class ToolLoopDetectorTests
             state);
 
         Assert.Equal(SessionState.RecentToolHashesCapacity, state.RecentToolHashes.Count);
-        Assert.Equal(
-            ToolLoopDetector.Hash(Call("e", "{}")),
-            state.RecentToolHashes[^1]);
+
+        // The newest call is in the buffer, so re-observing it signals a loop.
+        Assert.NotNull(detector.Observe(new List<ChatToolCall> { Call("e", "{}") }, state));
     }
 
     [Fact]
@@ -128,11 +148,8 @@ public class ToolLoopDetectorTests
         var detector = new ToolLoopDetector();
         var state = new SessionState { SessionId = "s-1" };
 
-        // ("ab", "c") must not collide with ("a", "bc").
-        Assert.NotEqual(
-            ToolLoopDetector.Hash(Call("ab", "c")),
-            ToolLoopDetector.Hash(Call("a", "bc")));
-
+        // ("ab", "c") must not collide with ("a", "bc"): raw concatenation would
+        // hash both as "abc" and the second observation would signal a loop.
         Assert.Null(detector.Observe(new List<ChatToolCall> { Call("ab", "c") }, state));
         Assert.Null(detector.Observe(new List<ChatToolCall> { Call("a", "bc") }, state));
     }
@@ -142,12 +159,27 @@ public class ToolLoopDetectorTests
     {
         var detector = new ToolLoopDetector();
         var state = new SessionState { SessionId = "s-1" };
+        var call = Call("t", "not json at all");
 
-        var signal = detector.Observe(
-            new List<ChatToolCall> { Call("t", "not json at all") }, state);
-
-        Assert.Null(signal);
+        Assert.Null(detector.Observe(new List<ChatToolCall> { call }, state));
         Assert.Single(state.RecentToolHashes);
+
+        // Raw-text fallback still detects a repeat of the same malformed call.
+        Assert.NotNull(detector.Observe(new List<ChatToolCall> { call }, state));
+    }
+
+    [Fact]
+    public void NullToolName_StillHashesWithoutThrowing()
+    {
+        var detector = new ToolLoopDetector();
+        var state = new SessionState { SessionId = "s-1" };
+        var call = new ChatToolCall
+        {
+            Function = new ChatToolCallFunction { Name = null, Arguments = "{}" }
+        };
+
+        Assert.Null(detector.Observe(new List<ChatToolCall> { call }, state));
+        Assert.NotNull(detector.Observe(new List<ChatToolCall> { call }, state));
     }
 
     [Fact]

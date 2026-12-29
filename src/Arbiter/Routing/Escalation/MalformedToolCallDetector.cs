@@ -106,7 +106,7 @@ public sealed class MalformedToolCallDetector
     /// Minimal bounded repair: escapes raw newlines inside strings and drops
     /// trailing commas before '}' or ']'. Never applied to already-valid JSON.
     /// </summary>
-    internal static string Repair(string json)
+    private static string Repair(string json)
     {
         var builder = new StringBuilder(json.Length);
         var inString = false;
@@ -114,45 +114,25 @@ public sealed class MalformedToolCallDetector
         for (var i = 0; i < json.Length; i++)
         {
             var c = json[i];
-            if (escaped)
-            {
-                builder.Append(c);
-                escaped = false;
-            }
-            else if (inString && c == '\\')
-            {
-                builder.Append(c);
-                escaped = true;
-            }
-            else if (c == '"')
-            {
-                inString = !inString;
-                builder.Append(c);
-            }
-            else if (inString && c is '\n' or '\r')
-            {
-                builder.Append("\\n");
-            }
-            else if (!inString && c == ',')
-            {
-                var next = i + 1;
-                while (next < json.Length && char.IsWhiteSpace(json[next]))
-                {
-                    next++;
-                }
+            if (escaped) { builder.Append(c); escaped = false; }
+            else if (inString && c == '\\') { builder.Append(c); escaped = true; }
+            else if (c == '"') { inString = !inString; builder.Append(c); }
+            else if (inString && c is '\n' or '\r') builder.Append("\\n");
+            else if (!inString && c == ',' && IsTrailingComma(json, i)) continue;
+            else builder.Append(c);
+        }
+        return builder.ToString();
+    }
 
-                if (next < json.Length && json[next] is not ('}' or ']'))
-                {
-                    builder.Append(c);
-                }
-            }
-            else
-            {
-                builder.Append(c);
-            }
+    private static bool IsTrailingComma(string json, int commaIndex)
+    {
+        var next = commaIndex + 1;
+        while (next < json.Length && char.IsWhiteSpace(json[next]))
+        {
+            next++;
         }
 
-        return builder.ToString();
+        return next < json.Length && json[next] is '}' or ']';
     }
 
     private static IEnumerable<string> RequiredFieldNames(ChatTool tool)
