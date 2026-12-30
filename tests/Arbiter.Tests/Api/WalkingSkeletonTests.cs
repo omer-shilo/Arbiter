@@ -163,8 +163,8 @@ public class WalkingSkeletonTests : IDisposable
 
         var dbPath = DbPathOf(factory);
         var row = await ReadSessionRowAsync(dbPath, "skeleton-session");
-        Assert.Equal("Init", row.Phase);
-        Assert.Equal(SessionPhase.Init, SessionState.FromJson(row.StateJson).Phase);
+        Assert.Equal("LocalLoopActive", row.Phase);
+        Assert.Equal(SessionPhase.LocalLoopActive, SessionState.FromJson(row.StateJson).Phase);
         Assert.Equal(0, row.CloudLatched);
         Assert.False(string.IsNullOrWhiteSpace(row.LastActiveUtc));
         Assert.Equal(1, await CountRowsAsync(dbPath, "turns"));
@@ -197,8 +197,8 @@ public class WalkingSkeletonTests : IDisposable
         var sessionId = Assert.Single(response.Headers.GetValues("X-GW-Session"));
         var dbPath = DbPathOf(factory);
         var row = await ReadSessionRowAsync(dbPath, sessionId);
-        Assert.Equal("Init", row.Phase);
-        Assert.Equal(SessionPhase.Init, SessionState.FromJson(row.StateJson).Phase);
+        Assert.Equal("LocalLoopActive", row.Phase);
+        Assert.Equal(SessionPhase.LocalLoopActive, SessionState.FromJson(row.StateJson).Phase);
     }
 
     [Fact]
@@ -269,7 +269,8 @@ public class WalkingSkeletonTests : IDisposable
         var turn = Assert.Single(turns);
         Assert.Equal(1, turn.TurnIndex);
         Assert.Equal("cloud-openai", turn.Tier);
-        Assert.Equal("Init", turn.Phase);
+        Assert.Equal("CloudLedActive", turn.Phase);
+        Assert.Equal("CloudLed", turn.Mode);
         Assert.Equal(0, turn.ActualUsd);
         Assert.Equal(0, turn.OutputTokens);
         Assert.True(turn.InputTokens > 0);
@@ -316,7 +317,8 @@ public class WalkingSkeletonTests : IDisposable
         Assert.Equal([1, 2], turns.Select(t => t.TurnIndex).ToArray());
 
         var turn = turns[0];
-        Assert.Equal("Init", turn.Phase);
+        Assert.Equal("LocalLoopActive", turn.Phase);
+        Assert.Equal("LocalFirst", turn.Mode);
         Assert.Equal("ollama", turn.Tier);
         Assert.Equal("qwen3:4b", turn.Model);
         Assert.Equal(1000, turn.InputTokens);
@@ -325,12 +327,11 @@ public class WalkingSkeletonTests : IDisposable
         Assert.Equal(0.0, turn.ActualUsd);
         // (800*3.00 + 200*0.30 + 500*15.00) / 1M = 0.00996 USD at frontier pricing.
         Assert.Equal(0.00996, turn.CounterfactualFrontierUsd, 9);
-        Assert.Null(turn.Mode);
         Assert.Equal(0, turn.FileCount);
         Assert.Equal(0, turn.ToolCount);
         Assert.False(turn.Escalated);
         Assert.Null(turn.EscalationReason);
-        Assert.Null(turn.RoutingFeaturesJson);
+        Assert.Contains("utility_fast_path", turn.RoutingFeaturesJson);
         Assert.True(turn.LatencyMs >= 0);
     }
 

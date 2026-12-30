@@ -17,6 +17,8 @@ public sealed class FakeChatBackend : IChatBackend
 
     private static readonly Regex WordPieceRegex = new(@"\S+\s*", RegexOptions.Compiled);
 
+    private readonly object _requestsGate = new();
+    private readonly List<ChatCompletionRequest> _requests = new();
     private int _completeCalls;
     private int _streamCalls;
 
@@ -32,6 +34,17 @@ public sealed class FakeChatBackend : IChatBackend
 
     public int CompleteCalls => Volatile.Read(ref _completeCalls);
     public int StreamCalls => Volatile.Read(ref _streamCalls);
+
+    public IReadOnlyList<ChatCompletionRequest> Requests
+    {
+        get
+        {
+            lock (_requestsGate)
+            {
+                return _requests.ToList();
+            }
+        }
+    }
     public Usage? CompleteUsage { get; set; }
     public Usage? StreamUsage { get; set; }
     public Func<Exception>? StreamMidFailure { get; init; }
@@ -45,6 +58,7 @@ public sealed class FakeChatBackend : IChatBackend
         Interlocked.Increment(ref _completeCalls);
         LastModel = model;
         LastRequest = request;
+        Record(request);
 
         if (Failure is not null)
         {
@@ -81,6 +95,7 @@ public sealed class FakeChatBackend : IChatBackend
         Interlocked.Increment(ref _streamCalls);
         LastModel = model;
         LastRequest = request;
+        Record(request);
 
         await Task.Yield();
 
@@ -133,6 +148,14 @@ public sealed class FakeChatBackend : IChatBackend
                 Choices = [],
                 Usage = StreamUsage
             };
+        }
+    }
+
+    private void Record(ChatCompletionRequest request)
+    {
+        lock (_requestsGate)
+        {
+            _requests.Add(request);
         }
     }
 

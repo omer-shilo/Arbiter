@@ -42,6 +42,23 @@ public sealed class SecretScanner
         private readonly Dictionary<string, string> _placeholderToSecret = new(StringComparer.Ordinal);
         private int _nextIndex = 1;
 
+        public ScanContext(IReadOnlyDictionary<string, string>? existingPlaceholders = null)
+        {
+            if (existingPlaceholders is null)
+                return;
+
+            foreach (var (placeholder, secret) in existingPlaceholders)
+            {
+                if (string.IsNullOrEmpty(placeholder) || string.IsNullOrEmpty(secret))
+                    continue;
+
+                _placeholderToSecret[placeholder] = secret;
+                _secretToPlaceholder[secret] = placeholder;
+                if (SecretPlaceholder.TryParseIndex(placeholder, out var index) && index >= _nextIndex)
+                    _nextIndex = index + 1;
+            }
+        }
+
         public IReadOnlyDictionary<string, string> Placeholders => _placeholderToSecret;
 
         public string RedactSegment(string text)
@@ -206,11 +223,21 @@ public sealed class SecretScanner
     /// tool-call argument strings replaced by placeholders. The caller's message objects are
     /// never mutated. Non-text content parts are copied through untouched.
     /// </summary>
-    public (List<ChatMessage> Messages, RedactionResult Redaction) RedactMessages(IReadOnlyList<ChatMessage> messages)
+    public (List<ChatMessage> Messages, RedactionResult Redaction) RedactMessages(IReadOnlyList<ChatMessage> messages) =>
+        RedactMessages(messages, existingPlaceholders: null);
+
+    /// <summary>
+    /// Same as <see cref="RedactMessages(IReadOnlyList{ChatMessage})"/>, but seeds placeholder
+    /// allocation with the session's existing placeholder map so multi-turn egress copies keep
+    /// stable, non-colliding placeholders.
+    /// </summary>
+    public (List<ChatMessage> Messages, RedactionResult Redaction) RedactMessages(
+        IReadOnlyList<ChatMessage> messages,
+        IReadOnlyDictionary<string, string>? existingPlaceholders)
     {
         ArgumentNullException.ThrowIfNull(messages);
 
-        var context = new ScanContext();
+        var context = new ScanContext(existingPlaceholders);
         var redactedMessages = new List<ChatMessage>(messages.Count);
         var redactedSegments = new List<string>();
 

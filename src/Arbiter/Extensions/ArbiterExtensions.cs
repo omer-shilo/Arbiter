@@ -2,6 +2,7 @@ using Arbiter.Api;
 using Arbiter.Backends;
 using Arbiter.Config;
 using Arbiter.FinOps;
+using Arbiter.Pipeline;
 using Arbiter.Routing;
 using Arbiter.State;
 using Arbiter.Storage;
@@ -46,6 +47,7 @@ public static class ArbiterExtensions
         services.AddSessionState();
         services.AddArbiterRouting();
         services.AddFinOps();
+        services.AddArbiterPipeline();
         return services;
     }
 

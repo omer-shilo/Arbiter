@@ -267,7 +267,7 @@ public class EscalationOrchestratorTests
     }
 
     [Fact]
-    public async Task RoutingRegistration_RegistersPassThroughChainAsDefault()
+    public async Task RoutingRegistration_RegistersRealCloudEgressChainAsDefault()
     {
         var options = new GatewayOptions();
         options.Cloud.DefaultProvider = "openai";
@@ -283,12 +283,16 @@ public class EscalationOrchestratorTests
 
         await using var provider = services.BuildServiceProvider();
         var chain = provider.GetRequiredService<ICloudEgressChain>();
-        Assert.IsType<PassThroughCloudEgressChain>(chain);
+        Assert.IsType<Arbiter.Pipeline.Egress.CloudEgressChain>(chain);
 
         var orchestrator = provider.GetRequiredService<EscalationOrchestrator>();
         var state = new SessionState { SessionId = "s-1" };
         var handoff = await orchestrator.EscalateStreamAsync(
             FailedLocalRequest(), Signal(), state);
+        await foreach (var _ in handoff.Stream)
+        {
+            // Drain the lazy egress stream so the configured cloud backend is dispatched.
+        }
 
         Assert.True(state.CloudLatched);
         Assert.Equal(1, cloud.StreamCalls);

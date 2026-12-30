@@ -4,6 +4,8 @@ using System.Text.Json;
 using Arbiter.Api;
 using Arbiter.Backends;
 using Arbiter.FinOps;
+using Arbiter.Pipeline;
+using Arbiter.Redaction;
 using Arbiter.Routing;
 using Arbiter.State;
 using Arbiter.Storage;
@@ -233,11 +235,8 @@ public class SseStreamingTests : IDisposable
         var services = _factory.Services;
         var result = await OpenAiEndpoints.ChatCompletions(
             context,
-            services.GetRequiredService<BackendResolver>(),
-            services.GetRequiredService<BackendRegistry>(),
-            services.GetRequiredService<SessionStateRepository>(),
-            services.GetRequiredService<TurnRecorder>(),
-            services.GetRequiredService<ModelPricing>(),
+            services.GetRequiredService<GatewayPipeline>(),
+            services.GetRequiredService<RedactionScope>(),
             services.GetRequiredService<ILoggerFactory>(),
             cts.Token);
 

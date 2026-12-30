@@ -42,6 +42,36 @@ public sealed class EscalationOrchestrator
         ArgumentNullException.ThrowIfNull(state);
         ct.ThrowIfCancellationRequested();
 
+        var (compacted, handoffBlock) = BuildCompactedRequest(originalRequest, signal, state);
+        var stream = _egressChain.StreamAsync(compacted, state, ct);
+        return Task.FromResult(new EscalationHandoff
+        {
+            CompactedRequest = compacted,
+            Stream = stream,
+            HandoffBlock = handoffBlock
+        });
+    }
+
+    public async Task<ChatCompletion> EscalateCompleteAsync(
+        ChatCompletionRequest originalRequest,
+        EscalationSignal signal,
+        SessionState state,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(originalRequest);
+        ArgumentNullException.ThrowIfNull(signal);
+        ArgumentNullException.ThrowIfNull(state);
+        ct.ThrowIfCancellationRequested();
+
+        var (compacted, _) = BuildCompactedRequest(originalRequest, signal, state);
+        return await _egressChain.CompleteAsync(compacted, state, ct);
+    }
+
+    private (ChatCompletionRequest Compacted, string HandoffBlock) BuildCompactedRequest(
+        ChatCompletionRequest originalRequest,
+        EscalationSignal signal,
+        SessionState state)
+    {
         state.LatchCloud(signal.Kind.ToString());
 
         var messages = originalRequest.Messages ?? new List<ChatMessage>();
@@ -71,13 +101,7 @@ public sealed class EscalationOrchestrator
             Extra = new Dictionary<string, JsonElement>(originalRequest.Extra)
         };
 
-        var stream = _egressChain.StreamAsync(compacted, state, ct);
-        return Task.FromResult(new EscalationHandoff
-        {
-            CompactedRequest = compacted,
-            Stream = stream,
-            HandoffBlock = handoff.HandoffBlock
-        });
+        return (compacted, handoff.HandoffBlock);
     }
 
     private static string? FindLatestError(

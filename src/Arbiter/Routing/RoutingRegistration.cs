@@ -1,4 +1,7 @@
+using Arbiter.Backends;
 using Arbiter.Config;
+using Arbiter.Pipeline.Egress;
+using Arbiter.Redaction;
 using Arbiter.Routing.Escalation;
 using Arbiter.Routing.Stage1;
 using Arbiter.Routing.Stage2;
@@ -28,7 +31,14 @@ public static class RoutingRegistration
         services.TryAddSingleton<HandoffCompactor>();
         services.TryAddSingleton(sp =>
             new InFlightToolBuffer(sp.GetRequiredService<IOptions<GatewayOptions>>().Value));
-        services.TryAddSingleton<ICloudEgressChain, PassThroughCloudEgressChain>();
+        services.TryAddSingleton<SecretScanner>();
+        services.TryAddSingleton<RedactionScope>();
+        services.TryAddSingleton<ICloudEgressChain>(sp => new CloudEgressChain(
+            sp.GetRequiredService<IOptions<GatewayOptions>>().Value,
+            sp.GetRequiredService<BackendRegistry>(),
+            sp.GetRequiredService<SecretScanner>(),
+            sp.GetRequiredService<RedactionScope>(),
+            sp.GetService<ILogger<CloudEgressChain>>()));
         services.TryAddSingleton<EscalationOrchestrator>();
         services.TryAddSingleton<IDecisionModel>(sp =>
         {
@@ -36,7 +46,11 @@ public static class RoutingRegistration
             var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             return DecisionModelFactory.Create(options, http);
         });
-        services.TryAddSingleton<HybridRouter>();
+        services.TryAddSingleton(sp => new HybridRouter(
+            sp.GetRequiredService<EligibilityGate>(),
+            sp.GetRequiredService<PreTurnEscalationCheck>(),
+            sp.GetRequiredService<IDecisionModel>(),
+            sp.GetRequiredService<IOptions<GatewayOptions>>().Value));
         return services;
     }
 }
